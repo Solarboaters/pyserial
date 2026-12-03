@@ -30,19 +30,30 @@ class Test_URL(unittest.TestCase):
         self.assertRaises(ValueError, serial.serial_for_url, "imnotknown://")
 
     def test_hwgrep_n_first(self):
-        """hwgrep:// option n=1 must select the first match (documented),
-        not be rejected as out of range."""
-        from serial.urlhandler import protocol_hwgrep
-        handler = protocol_hwgrep.Serial(None)
-        # Use a regexp that matches no real port so that option parsing must
-        # complete and the handler then reports "no ports found" via a
-        # SerialException -- NOT a ValueError from the option check.
-        bogus = 'hwgrep://__pyserial_no_such_port__&n={}'
-        with self.assertRaises(serial.SerialException) as ctx:
-            handler.from_url(bogus.format(1))
-        self.assertNotIsInstance(ctx.exception, ValueError)
-        # n=0 is still invalid and must be rejected with a ValueError.
-        self.assertRaises(ValueError, handler.from_url, bogus.format(0))
+        """Resolve the numbered matching port, without accessing real devices."""
+        from serial.tools import list_ports
+        from serial.tools.list_ports_common import ListPortInfo
+        ports = [ListPortInfo('/dev/ttyUSB1'), ListPortInfo('/dev/ttyUSB0')]
+        for port in ports:
+            port.description = 'test adapter'
+            port.hwid = 'USB VID:PID=1234:5678'
+        original_comports = list_ports.comports
+        list_ports.comports = lambda *args, **kwargs: ports
+        try:
+            for option, expected in (('', '/dev/ttyUSB0'), ('&n=1', '/dev/ttyUSB0'),
+                                     ('&n=2', '/dev/ttyUSB1')):
+                selected = serial.serial_for_url(
+                    'hwgrep://1234:5678' + option, do_not_open=True)
+                self.assertEqual(selected.port, expected)
+            self.assertRaises(serial.SerialException, serial.serial_for_url,
+                              'hwgrep://1234:5678&n=3', do_not_open=True)
+            self.assertRaises(serial.SerialException, serial.serial_for_url,
+                              'hwgrep://does-not-match&n=1', do_not_open=True)
+            for invalid in ('0', '-1', 'not-a-number'):
+                self.assertRaises(ValueError, serial.serial_for_url,
+                                  'hwgrep://1234:5678&n=' + invalid, do_not_open=True)
+        finally:
+            list_ports.comports = original_comports
 
     def test_custom_url(self):
         """custom protocol handlers"""
